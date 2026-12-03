@@ -160,6 +160,7 @@ pub struct SharedContext {
     pub tb_hits: Counter,
     pub stop_probing_tb: AtomicBool,
     pub root_in_tb: AtomicBool,
+    pub syzygy_50_move_rule: AtomicBool,
     pub soft_stop_votes: AtomicUsize,
     pub best_stats: [AtomicU32; MAX_MOVES],
     pub history: Arc<NumaReplicated<SharedCorrectionHistory>>,
@@ -178,6 +179,7 @@ impl Default for SharedContext {
             tb_hits: Counter::default(),
             stop_probing_tb: AtomicBool::new(false),
             root_in_tb: AtomicBool::new(false),
+            syzygy_50_move_rule: AtomicBool::new(true),
             soft_stop_votes: AtomicUsize::new(0),
             best_stats: [const { AtomicU32::new(0) }; MAX_MOVES],
             history: NumaReplicated::new(numa_context.clone()),
@@ -321,9 +323,10 @@ impl ThreadData {
             let mut lowerbound = root_move.lowerbound;
 
             if self.shared.root_in_tb.load(Ordering::Relaxed) {
-                // Cursed win/loss due to 50-move rule
-                let is_cursed = root_move.tb_rank > 0 && root_move.tb_rank < 900
-                    || root_move.tb_rank < 0 && root_move.tb_rank > -900;
+                // Cursed win/loss due to 50-move rule, a draw only while the rule is in effect
+                let is_cursed = self.shared.syzygy_50_move_rule.load(Ordering::Relaxed)
+                    && (root_move.tb_rank > 0 && root_move.tb_rank < 900
+                        || root_move.tb_rank < 0 && root_move.tb_rank > -900);
 
                 if is_cursed {
                     upperbound = false;
