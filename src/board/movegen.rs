@@ -111,7 +111,17 @@ impl super::Board {
 
         let ep = self.en_passant();
         if ep != Square::None && pawns.contains(ep.shift(-dir)) {
-            list.push(ep.shift(-dir), self.en_passant(), MoveKind::EnPassant);
+            let from = ep.shift(-dir);
+            let occupancies = self.occupancies() ^ from.to_bb() ^ ep.to_bb() ^ (ep ^ 8).to_bb();
+            let king = self.king_square(self.side_to_move());
+            let diagonal = bishop_attacks(king, occupancies)
+                & self.colored_pieces2(!self.side_to_move(), PieceType::Bishop, PieceType::Queen);
+            let orthogonal = rook_attacks(king, occupancies)
+                & self.colored_pieces2(!self.side_to_move(), PieceType::Rook, PieceType::Queen);
+
+            if (orthogonal | diagonal).is_empty() {
+                list.push(from, self.en_passant(), MoveKind::EnPassant);
+            }
         }
     }
 

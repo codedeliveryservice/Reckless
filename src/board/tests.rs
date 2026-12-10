@@ -138,3 +138,15 @@ fn halfmove_clock_saturates_instead_of_overflowing() {
     assert_eq!(board.fiftymove_clock(), 255);
     let _ = board.hash();
 }
+
+#[test]
+fn en_passant_generation_rejects_discovered_check() {
+    prepare_lut();
+
+    let board = Board::from_fen("3q1k2/8/8/1PpP4/8/8/8/3K4 w - c6").unwrap();
+
+    let moves: Vec<String> = board.generate_all_moves().iter().map(|entry| entry.mv.to_uci(&board)).collect();
+
+    assert!(moves.contains(&"b5c6".to_string()), "legal en passant must be generated");
+    assert!(!moves.contains(&"d5c6".to_string()), "en passant exposing the king must not be generated");
+}
