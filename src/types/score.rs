@@ -64,7 +64,7 @@ pub fn normalize_to_cp(score: i32, board: &Board) -> i32 {
 
     let v = material.clamp(16, 78) as f64 / 58.0;
 
-    let normalization = -285.1 * v.powi(3) + 642.5 * v.powi(2) - 455.5 * v + 464.8;
+    let normalization = -99.6 * v.powi(3) + 229.8 * v.powi(2) - 165.9 * v + 379.5;
 
     (100.0 * score as f64 / normalization).round() as i32
 }
