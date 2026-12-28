@@ -1,7 +1,7 @@
 use super::Board;
 use crate::{
-    lookup::{between, ray_pass},
-    types::{CastlingKind, Color, HOME_RANK, KING_TO_FILE, Piece, PieceType, ROOK_TO_FILE, Square},
+    lookup::between,
+    types::{Bitboard, CastlingKind, Color, HOME_RANK, KING_TO_FILE, Piece, PieceType, ROOK_TO_FILE, Square},
 };
 
 #[derive(Debug)]
@@ -69,15 +69,18 @@ impl Board {
         for right in rights.chars() {
             let color = if right.is_uppercase() { Color::White } else { Color::Black };
             let king_from = self.king_square(color);
-            let search_step = match right.to_ascii_uppercase() {
-                'K' => Square::RIGHT,
-                'Q' => Square::LEFT,
-                c @ 'A'..='H' => c as i8 - b'A' as i8 - king_from.file() as i8,
+
+            let rooks = self.colored_pieces(color, PieceType::Rook) & Bitboard::HOME_ROWS[color];
+            if rooks.is_empty() || king_from.rank() != HOME_RANK[color] {
+                continue;
+            }
+
+            let rook_from = match right.to_ascii_uppercase() {
+                'K' if rooks.msb() > king_from => rooks.msb(),
+                'Q' if rooks.lsb() < king_from => rooks.lsb(),
+                c @ 'A'..='H' => Square::from_rank_file(king_from.rank() as u8, c as u8 - b'A'),
                 _ => continue,
             };
-
-            let rook_from =
-                (ray_pass(king_from, king_from.shift(search_step)) & self.colored_pieces(color, PieceType::Rook)).lsb();
 
             let king_side = (rook_from > king_from) as usize;
 
