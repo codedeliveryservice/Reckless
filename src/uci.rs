@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use crate::{
     board::{Board, NullBoardObserver},
@@ -44,12 +47,17 @@ pub fn message_loop(mut buffer: VecDeque<String>) {
     let mut threads = ThreadPool::new(shared.clone());
     let mut board = Board::starting_position();
 
-    let rx = spawn_listener(shared.clone());
+    // Number of "go" commands that were received, but not completed yet
+    let pending_searches = Arc::new(AtomicUsize::new(0));
+    let rx = spawn_listener(shared.clone(), pending_searches.clone());
 
     let mut mode = if buffer.is_empty() { Mode::Uci } else { Mode::Cli };
 
     loop {
         let message = if let Some(cmd) = buffer.pop_front() {
+            if is_go(&cmd) {
+                pending_searches.fetch_add(1, Ordering::AcqRel);
+            }
             cmd
         } else if mode == Mode::Uci {
             match rx.recv() {
@@ -69,7 +77,10 @@ pub fn message_loop(mut buffer: VecDeque<String>) {
 
             ["isready"] => println!("readyok"),
 
-            ["go", tokens @ ..] => go(&mut threads, &settings, &board, &shared, tokens),
+            ["go", tokens @ ..] => {
+                go(&mut threads, &settings, &board, &shared, tokens);
+                pending_searches.fetch_sub(1, Ordering::AcqRel);
+            }
             ["position", tokens @ ..] => position(&mut board, &settings, tokens),
             ["setoption", tokens @ ..] => set_option(&mut threads, &mut settings, &shared, tokens),
             ["ucinewgame"] => reset(&mut threads, &shared),
@@ -111,7 +122,7 @@ pub fn message_loop(mut buffer: VecDeque<String>) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn spawn_listener(shared: Arc<SharedContext>) -> std::sync::mpsc::Receiver<String> {
+fn spawn_listener(shared: Arc<SharedContext>, pending_searches: Arc<AtomicUsize>) -> std::sync::mpsc::Receiver<String> {
     let (tx, rx) = std::sync::mpsc::channel();
 
     std::thread::spawn(move || {
@@ -126,7 +137,11 @@ fn spawn_listener(shared: Arc<SharedContext>) -> std::sync::mpsc::Receiver<Strin
             }
 
             match message.trim_end() {
-                "isready" => println!("readyok"),
+                // Reply right away during a search. Otherwise, the main loop replies
+                // once all of the preceding commands have been processed.
+                "isready" if pending_searches.load(Ordering::Acquire) > 0 || shared.status.get() == Status::RUNNING => {
+                    println!("readyok")
+                }
                 "stop" => shared.status.set(Status::STOPPED),
                 "quit" => {
                     shared.status.set(Status::STOPPED);
@@ -138,6 +153,9 @@ fn spawn_listener(shared: Arc<SharedContext>) -> std::sync::mpsc::Receiver<Strin
                     // in the current state should be ignored silently.
                     // (https://backscattering.de/chess/uci/#unexpected)
                     if shared.status.get() != Status::RUNNING {
+                        if is_go(&message) {
+                            pending_searches.fetch_add(1, Ordering::AcqRel);
+                        }
                         let _ = tx.send(message);
                     }
                 }
@@ -146,6 +164,11 @@ fn spawn_listener(shared: Arc<SharedContext>) -> std::sync::mpsc::Receiver<Strin
     });
 
     rx
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_go(message: &str) -> bool {
+    message.split_whitespace().next() == Some("go")
 }
 
 fn uci() {
