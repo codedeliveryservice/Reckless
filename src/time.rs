@@ -44,7 +44,7 @@ impl TimeManager {
                 let main = main.saturating_sub(move_overhead);
                 let base = (main as f64 / moves as f64) + 0.75 * inc as f64;
 
-                (((1.0 * base) as u64).min(main + inc), ((5.0 * base) as u64).min(main + inc))
+                (((1.0 * base) as u64).min(main), ((5.0 * base) as u64).min(main))
             }
             _ => (u64::MAX, u64::MAX),
         };
@@ -88,5 +88,21 @@ impl TimeManager {
 
     pub fn use_time_management(&self) -> bool {
         matches!(self.limits, Limits::Fischer(..) | Limits::Cyclic(..) | Limits::Time(_))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_cyclic_bounds_do_not_exceed_remaining_time() {
+        for (main, inc, moves) in [(300, 1000, 10), (1000, 5000, 1), (1000, 2000, 5), (50, 1000, 10)] {
+            let tm = TimeManager::new(Limits::Cyclic(main, inc, moves), 1, 100);
+            let available = Duration::from_millis(main.saturating_sub(100));
+
+            assert!(tm.soft_bound <= available, "soft bound {:?} for {main}+{inc}/{moves}", tm.soft_bound);
+            assert!(tm.hard_bound <= available, "hard bound {:?} for {main}+{inc}/{moves}", tm.hard_bound);
+        }
     }
 }
