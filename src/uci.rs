@@ -320,7 +320,7 @@ fn set_option(threads: &mut ThreadPool, settings: &mut Settings, shared: &Arc<Sh
             println!("info string set MoveOverhead to {v} ms");
         }
         #[cfg(feature = "syzygy")]
-        ["name", "SyzygyPath", "value", v] => match crate::tb::initialize(v) {
+        ["name", "SyzygyPath", "value", path @ ..] => match crate::tb::initialize(&path.join(" ")) {
             Some(size) => println!("info string Loaded Syzygy tablebases with {size} pieces"),
             None => eprintln!("Failed to load Syzygy tablebases"),
         },
