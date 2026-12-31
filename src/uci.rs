@@ -268,6 +268,7 @@ fn position(board: &mut Board, settings: &Settings, mut tokens: &[&str]) {
         match tokens {
             ["startpos", rest @ ..] => {
                 *board = Board::starting_position();
+                board.set_frc(settings.frc);
                 tokens = rest;
             }
             ["fen", rest @ ..] => {
@@ -556,6 +557,16 @@ mod tests {
             "e1g1",
         ]);
         assert_eq!(board.side_to_move(), Color::Black);
+    }
+
+    #[test]
+    fn test_position_startpos_frc_castling() {
+        let settings = Settings { frc: true, ..Default::default() };
+        let mut board = Board::starting_position();
+
+        position(&mut board, &settings, &["startpos", "moves", "g1f3", "g8f6", "g2g3", "g7g6", "f1g2", "f8g7", "e1h1"]);
+        assert_eq!(board.side_to_move(), Color::Black);
+        assert_eq!(board.king_square(Color::White), Square::G1);
     }
 
     #[test]
