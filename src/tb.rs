@@ -2,15 +2,15 @@ use std::{ffi, mem, ptr, sync::atomic::Ordering};
 
 use crate::{
     bindings::{
-        TB_DRAW, TB_LARGEST, TB_LOSS, TB_MAX_MOVES, TB_WIN, TbRootMove, TbRootMoves, tb_get_file_counters, tb_init,
-        tb_probe_root_dtz, tb_probe_root_wdl, tb_probe_wdl,
+        TB_BLESSED_LOSS, TB_CURSED_WIN, TB_DRAW, TB_LARGEST, TB_LOSS, TB_MAX_MOVES, TB_WIN, TbRootMove, TbRootMoves,
+        tb_get_file_counters, tb_init, tb_probe_root_dtz, tb_probe_root_wdl, tb_probe_wdl,
     },
     board::{Board, NullBoardObserver},
     thread::{RootMove, ThreadData},
     types::{Color, MAX_PLY, PieceType, Score},
 };
 
-#[derive(Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum GameOutcome {
     Win,
     Loss,
@@ -47,7 +47,7 @@ pub fn size() -> usize {
     unsafe { SIZE }
 }
 
-pub fn probe(board: &Board) -> Option<GameOutcome> {
+pub fn probe(board: &Board, rule50: bool) -> Option<GameOutcome> {
     let ep_square = tb_en_passant_square(board);
 
     let code = unsafe {
@@ -67,10 +67,18 @@ pub fn probe(board: &Board) -> Option<GameOutcome> {
         )
     };
 
+    wdl_to_outcome(code, rule50)
+}
+
+/// A cursed win (blessed loss) is a win (loss) only if the 50-move rule is ignored,
+/// so it counts as one only when `rule50` is off. Otherwise it is left to the search.
+fn wdl_to_outcome(code: u32, rule50: bool) -> Option<GameOutcome> {
     match code {
         TB_WIN => Some(GameOutcome::Win),
         TB_LOSS => Some(GameOutcome::Loss),
         TB_DRAW => Some(GameOutcome::Draw),
+        TB_CURSED_WIN if !rule50 => Some(GameOutcome::Win),
+        TB_BLESSED_LOSS if !rule50 => Some(GameOutcome::Loss),
         _ => None,
     }
 }
@@ -78,6 +86,7 @@ pub fn probe(board: &Board) -> Option<GameOutcome> {
 pub fn rank_rootmoves(td: &mut ThreadData) {
     let mut rootmoves_in_c: mem::MaybeUninit<TbRootMoves> = mem::MaybeUninit::uninit();
     let ep_square = tb_en_passant_square(&td.board);
+    let rule50 = td.shared.syzygy_50_move_rule.load(Ordering::Relaxed);
 
     unsafe {
         let tb_ptr = rootmoves_in_c.as_mut_ptr();
@@ -128,7 +137,7 @@ pub fn rank_rootmoves(td: &mut ThreadData) {
             ep_square,
             td.board.side_to_move() == Color::White,
             td.board.has_repeated(),
-            true,
+            rule50,
             tb_ptr,
         );
 
@@ -154,7 +163,7 @@ pub fn rank_rootmoves(td: &mut ThreadData) {
             0,
             ep_square,
             td.board.side_to_move() == Color::White,
-            true,
+            rule50,
             tb_ptr,
         );
 
@@ -190,4 +199,30 @@ pub fn normalize_draw_ranks(td: &mut ThreadData) {
 
 const fn tb_en_passant_square(board: &Board) -> u32 {
     board.en_passant() as u32 & 0x3F
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bindings::TB_RESULT_FAILED;
+
+    #[test]
+    fn wdl_with_50_move_rule() {
+        assert_eq!(wdl_to_outcome(TB_WIN, true), Some(GameOutcome::Win));
+        assert_eq!(wdl_to_outcome(TB_CURSED_WIN, true), None);
+        assert_eq!(wdl_to_outcome(TB_DRAW, true), Some(GameOutcome::Draw));
+        assert_eq!(wdl_to_outcome(TB_BLESSED_LOSS, true), None);
+        assert_eq!(wdl_to_outcome(TB_LOSS, true), Some(GameOutcome::Loss));
+        assert_eq!(wdl_to_outcome(TB_RESULT_FAILED, true), None);
+    }
+
+    #[test]
+    fn wdl_without_50_move_rule() {
+        assert_eq!(wdl_to_outcome(TB_WIN, false), Some(GameOutcome::Win));
+        assert_eq!(wdl_to_outcome(TB_CURSED_WIN, false), Some(GameOutcome::Win));
+        assert_eq!(wdl_to_outcome(TB_DRAW, false), Some(GameOutcome::Draw));
+        assert_eq!(wdl_to_outcome(TB_BLESSED_LOSS, false), Some(GameOutcome::Loss));
+        assert_eq!(wdl_to_outcome(TB_LOSS, false), Some(GameOutcome::Loss));
+        assert_eq!(wdl_to_outcome(TB_RESULT_FAILED, false), None);
+    }
 }

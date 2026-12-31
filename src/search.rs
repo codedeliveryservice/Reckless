@@ -415,7 +415,7 @@ fn search<NODE: NodeType>(
         && td.board.fiftymove_clock() == 0
         && td.board.castling().raw() == 0
         && td.board.occupancies().popcount() <= tb::size()
-        && let Some(outcome) = tb::probe(&td.board)
+        && let Some(outcome) = tb::probe(&td.board, td.shared.syzygy_50_move_rule.load(Ordering::Relaxed))
     {
         td.shared.tb_hits.increment(td.id);
 
