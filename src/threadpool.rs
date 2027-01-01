@@ -18,7 +18,7 @@ use crate::{
     numa::NumaReplicatedAccessToken,
     search::{self, Report},
     thread::{RootMove, SharedContext, Status, ThreadData},
-    time::TimeManager,
+    time::{Limits, TimeManager},
     types::Move,
 };
 
@@ -89,10 +89,19 @@ impl ThreadPool {
         shared.nodes.reset();
         shared.tb_hits.reset();
         shared.soft_stop_votes.store(0, Ordering::Release);
-        shared.status.set(Status::RUNNING);
         shared.best_stats.iter().for_each(|x| {
             x.store((self.main_thread().previous_best_score + 32768) as u32, Ordering::Release);
         });
+
+        // A stop that arrived before this point would be overwritten by the new status.
+        // Closed stdin only ends an infinite search, which could not be stopped otherwise.
+        shared.status.set(Status::RUNNING);
+        let go = shared.current_go.load(Ordering::SeqCst);
+        if (go != 0 && go <= shared.stopped_go.load(Ordering::SeqCst))
+            || (shared.input_closed.load(Ordering::SeqCst) && matches!(time_manager.limits(), Limits::Infinite))
+        {
+            shared.status.set(Status::STOPPED);
+        }
 
         #[cfg(target_arch = "wasm32")]
         {

@@ -294,7 +294,10 @@ pub fn start(td: &mut ThreadData, report: Report, thread_count: usize) {
         td.print_uci_info(td.root_depth);
     }
 
-    td.previous_best_score = td.root_moves[0].score;
+    // A search that was stopped before completing any depth has no score
+    if td.completed_depth > 0 {
+        td.previous_best_score = td.root_moves[0].score;
+    }
 }
 
 fn search<NODE: NodeType>(
