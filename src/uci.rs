@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, atomic::Ordering};
 
 use crate::{
     board::{Board, NullBoardObserver},
@@ -53,7 +53,12 @@ pub fn message_loop(mut buffer: VecDeque<String>) {
             cmd
         } else if mode == Mode::Uci {
             match rx.recv() {
-                Ok(cmd) => cmd,
+                Ok(cmd) => {
+                    if is_go(&cmd) {
+                        shared.current_go.fetch_add(1, Ordering::SeqCst);
+                    }
+                    cmd
+                }
                 Err(_) => break,
             }
         } else {
@@ -115,11 +120,14 @@ fn spawn_listener(shared: Arc<SharedContext>) -> std::sync::mpsc::Receiver<Strin
     let (tx, rx) = std::sync::mpsc::channel();
 
     std::thread::spawn(move || {
+        let mut go_count = 0;
+
         loop {
             let mut message = String::new();
 
             if std::io::stdin().read_line(&mut message).unwrap() == 0 {
                 // EOF received
+                shared.input_closed.store(true, Ordering::SeqCst);
                 shared.status.set(Status::STOPPED);
                 let _ = tx.send("quit".to_string());
                 break;
@@ -127,8 +135,12 @@ fn spawn_listener(shared: Arc<SharedContext>) -> std::sync::mpsc::Receiver<Strin
 
             match message.trim_end() {
                 "isready" => println!("readyok"),
-                "stop" => shared.status.set(Status::STOPPED),
+                "stop" => {
+                    shared.stopped_go.store(go_count, Ordering::SeqCst);
+                    shared.status.set(Status::STOPPED);
+                }
                 "quit" => {
+                    shared.stopped_go.store(go_count, Ordering::SeqCst);
                     shared.status.set(Status::STOPPED);
                     let _ = tx.send("quit".to_string());
                     break;
@@ -137,7 +149,11 @@ fn spawn_listener(shared: Arc<SharedContext>) -> std::sync::mpsc::Receiver<Strin
                     // According to the UCI specs, commands that are unexpected
                     // in the current state should be ignored silently.
                     // (https://backscattering.de/chess/uci/#unexpected)
-                    if shared.status.get() != Status::RUNNING {
+                    // A search that has been stopped may still appear to be running briefly.
+                    if shared.status.get() != Status::RUNNING || shared.stopped_go.load(Ordering::SeqCst) == go_count {
+                        if is_go(&message) {
+                            go_count += 1;
+                        }
                         let _ = tx.send(message);
                     }
                 }
@@ -146,6 +162,11 @@ fn spawn_listener(shared: Arc<SharedContext>) -> std::sync::mpsc::Receiver<Strin
     });
 
     rx
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_go(message: &str) -> bool {
+    message.split_whitespace().next() == Some("go")
 }
 
 fn uci() {

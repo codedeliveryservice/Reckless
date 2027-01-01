@@ -125,7 +125,7 @@ impl Status {
     }
 
     pub fn set(&self, status: usize) {
-        self.inner.store(status, Ordering::Release);
+        self.inner.store(status, Ordering::SeqCst);
     }
 }
 
@@ -156,6 +156,13 @@ impl NumaReplicable for SharedCorrectionHistory {
 pub struct SharedContext {
     pub tt: TranspositionTable,
     pub status: Status,
+    /// Number of the `go` command from stdin that is being searched, or 0
+    pub current_go: AtomicUsize,
+    /// Number of `go` commands from stdin that a `stop` or `quit` applies to,
+    /// so that a search which is about to start does not miss it
+    pub stopped_go: AtomicUsize,
+    /// Set when stdin is closed, so that an infinite search which is about to start can still end
+    pub input_closed: AtomicBool,
     pub nodes: Counter,
     pub tb_hits: Counter,
     pub stop_probing_tb: AtomicBool,
@@ -174,6 +181,9 @@ impl Default for SharedContext {
         Self {
             tt: TranspositionTable::default(),
             status: Status::default(),
+            current_go: AtomicUsize::new(0),
+            stopped_go: AtomicUsize::new(0),
+            input_closed: AtomicBool::new(false),
             nodes: Counter::default(),
             tb_hits: Counter::default(),
             stop_probing_tb: AtomicBool::new(false),
